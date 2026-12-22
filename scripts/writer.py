@@ -1,4 +1,5 @@
 """Continuous writer: inserts seq=1,2,3... through HAProxy and logs every attempt."""
+import os
 import time
 import psycopg2
 
@@ -8,7 +9,7 @@ RATE = 20  # target writes per second
 
 
 def connect():
-    conn = psycopg2.connect(**DSN, options="-c statement_timeout=2000")
+    conn = psycopg2.connect(**DSN, options=f"-c statement_timeout={os.environ.get('STMT_TIMEOUT_MS', '2000')}")
     conn.autocommit = True  # each INSERT commits on its own
     return conn
 
