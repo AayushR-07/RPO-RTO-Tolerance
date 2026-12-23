@@ -15,6 +15,8 @@ from analyze import analyze
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--label", default="baseline", help="name of this configuration")
+parser.add_argument("--strict", action="store_true",
+                    help="strict sync mode: after failover, restart the old leader and wait for a sync standby")
 parser.add_argument("--lag", type=int, default=0,
                     help="freeze the replica this many seconds before the crash (simulated replication lag)")
 args = parser.parse_args()
@@ -48,6 +50,19 @@ def can_write():
         in_recovery = cur.fetchone()[0]
         conn.close()
         return not in_recovery
+    except Exception:
+        return False
+
+
+def has_sync_standby():
+    try:
+        conn = psycopg2.connect(host="localhost", port=5000, dbname="postgres",
+                                user="postgres", password="postgres", connect_timeout=2)
+        cur = conn.cursor()
+        cur.execute("SELECT count(*) FROM pg_stat_replication WHERE sync_state = 'sync'")
+        n = cur.fetchone()[0]
+        conn.close()
+        return n > 0
     except Exception:
         return False
 
@@ -97,6 +112,10 @@ if frozen:
 print("4/6 Waiting for the cluster to accept writes again...")
 waited = wait_for(can_write, "recovery", 180)
 print(f"    writable again after about {waited:.0f} s")
+if args.strict:
+    print(f"    strict mode: restarting {killed} so a sync standby can attach...")
+    subprocess.run(["docker", "start", killed], stdout=subprocess.DEVNULL)
+    wait_for(has_sync_standby, "sync standby", 240)
 time.sleep(5)
 
 print("5/6 Stopping writer and analyzing...")

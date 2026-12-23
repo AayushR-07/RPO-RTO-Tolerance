@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>RPO/RTO Lab</title>
+<style>
+body{margin:0;background:#0b1b2b;color:#e8f1f8;font-family:Calibri,Segoe UI,Arial,sans-serif}
+h1{margin:0;padding:14px 24px;font:700 22px Cambria,Georgia,serif}
+#banner{margin:0 24px;padding:10px 16px;border-radius:8px;font-weight:700;font-size:18px}
+.ok{background:#166534}.bad{background:#991b1b}
+svg{width:100%;max-width:1100px;display:block;margin:10px auto}
+.node rect,.box rect{stroke-width:3;rx:12}
+.box rect{fill:#12304a;stroke:#3d6b8f}
+.node.leader rect{fill:#166534;stroke:#22c55e}.node.replica rect{fill:#12304a;stroke:#60a5fa}
+.node.starting rect{fill:#7c4a03;stroke:#f5a623}.node.down rect{fill:#450a0a;stroke:#ef4444}
+text{fill:#e8f1f8;font-size:18px}.t1{font-weight:700;font-size:22px}.t2{font-size:15px;fill:#cbd5e1}
+.line{fill:none;stroke-width:4}
+.idle{stroke:#33506a;stroke-dasharray:3 7}
+.flow{stroke:#22c55e;stroke-dasharray:9 7;animation:d .6s linear infinite}
+.rep{stroke:#60a5fa;stroke-dasharray:6 6;animation:d .9s linear infinite}
+.cut{stroke:#ef4444}
+@keyframes d{to{stroke-dashoffset:-16}}
+#lease{margin:8px 24px;padding:12px 16px;background:#12304a;border-radius:8px}
+#lbar{height:22px;background:#0e2539;border-radius:6px;overflow:hidden;margin-top:8px}
+#lfill{height:100%;width:0;background:#22c55e;transition:width .8s linear,background .3s}
+#feedbox{margin:8px 24px;padding:12px 16px;background:#12304a;border-radius:8px}
+#feed{max-height:230px;overflow:auto;margin-top:6px;font-size:15px}
+.ev{padding:2px 0}.tm{display:inline-block;width:70px;color:#94a3b8;font-family:Consolas,monospace}
+.ev.bad{color:#fca5a5}.ev.good{color:#86efac}.ev.warn{color:#fcd34d}
+#repl{margin:8px 24px;padding:12px 16px;background:#12304a;border-radius:8px}
+#rbar{height:22px;background:#0e2539;border-radius:6px;overflow:hidden;margin-top:8px}
+#rfill{height:100%;width:0;background:#22c55e;transition:width .6s linear,background .3s}
+#rmode{display:inline-block;padding:2px 12px;border-radius:12px;font-weight:700;margin-left:8px;background:#334155}
+#rmode.sy{background:#0e7c7b}#rmode.as{background:#b45309}
+#banner.warn{background:#92400e}
+.stall{stroke:#f5a623}
+</style></head><body>
+<h1>RPO / RTO Lab - live cluster</h1>
+<div id="banner" class="ok">connecting...</div>
+<svg viewBox="0 0 900 420">
+ <path id="l-app" class="line idle" d="M190 210 H270"/>
+ <path id="l-hap-pg1" class="line idle" d="M440 210 L540 85"/>
+ <path id="l-hap-pg2" class="line idle" d="M440 210 L540 335"/>
+ <path id="l-rep" class="line idle" d="M625 130 V290"/>
+ <path class="line idle" d="M710 85 L780 165"/><path class="line idle" d="M710 335 L780 255"/>
+ <g class="box"><rect x="20" y="165" width="170" height="90"/><text class="t1" x="40" y="205">Application</text><text class="t2" x="40" y="232" id="app-sub">writer.py</text></g>
+ <g class="box"><rect x="270" y="165" width="170" height="90"/><text class="t1" x="290" y="205">HAProxy</text><text class="t2" x="290" y="232" id="hap-sub">-</text></g>
+ <g class="box"><rect x="730" y="165" width="150" height="90"/><text class="t1" x="750" y="205">etcd</text><text class="t2" x="750" y="232">leader record</text></g>
+ <g id="pg1" class="node down"><rect x="540" y="40" width="170" height="90"/><text class="t1" x="560" y="72">pg1</text><text x="560" y="97" id="pg1-role">DOWN</text><text class="t2" x="560" y="118" id="pg1-sub"></text></g>
+ <g id="pg2" class="node down"><rect x="540" y="290" width="170" height="90"/><text class="t1" x="560" y="322">pg2</text><text x="560" y="347" id="pg2-role">DOWN</text><text class="t2" x="560" y="368" id="pg2-sub"></text></g>
+ <text class="t2" x="640" y="215">replication</text>
+</svg>
+<div id="lease"><b>Leader lease in etcd:</b> <span id="ltext">...</span>
+<div id="lbar"><div id="lfill"></div></div>
+<div style="color:#94a3b8;font-size:14px;margin-top:6px">The leader keeps renewing this lease. If it crashes, the standby must wait until it reaches 0 before taking over. That wait is most of the RTO.</div></div>
+<div id="repl"><b>Replication</b><span id="rmode">-</span> <span id="rtext" style="margin-left:10px"></span>
+<div id="rbar"><div id="rfill"></div></div>
+<div id="atrisk" style="margin-top:8px;font-weight:700"></div>
+<div style="color:#94a3b8;font-size:14px;margin-top:6px">Data the leader has written that the standby does not have yet. If the leader crashes now, this is what is lost (bar full = 50 KB or more). In SYNC mode it stays near zero, because the leader waits for the standby.</div></div>
+<div id="feedbox"><b>What just happened</b><div id="feed"></div></div>
+<script>
+const $=id=>document.getElementById(id);let downSince=null;
+function render(s){feed(s);
+ for(const n of ['pg1','pg2']){const d=s.nodes[n];let c='down',t='DOWN';
+  if(d.up){if(!d.role){c='starting';t='STARTING'}
+   else if(d.role==='leader'){c='leader';t='LEADER'}
+   else{c=d.state==='streaming'?'replica':'starting';t=d.role.replace('_',' ').toUpperCase()}}
+  $(n).setAttribute('class','node '+c);$(n+'-role').textContent=t;
+  $(n+'-sub').textContent=d.up?`${d.state||'-'} | timeline ${d.tl||'-'}`:'not responding';
+  $('l-hap-'+n).setAttribute('class','line '+(s.route===n?'flow':'idle'));}
+ const both=['pg1','pg2'].every(n=>s.nodes[n].up&&s.nodes[n].role);
+ $('l-rep').setAttribute('class','line '+(both?'rep':'idle'));
+ $('hap-sub').textContent=s.route?'sending to '+s.route:'no primary';
+ $('l-app').setAttribute('class','line '+(s.wstate==='ok'?'flow':s.wstate==='stalled'?'stall':'cut'));
+ const now=Date.now(),b=$('banner');
+ if(!s.writes&&downSince===null)downSince=now;
+ if(s.writes)downSince=null;
+ b.className=s.wstate==='ok'?'ok':s.wstate==='stalled'?'warn':'bad';
+ b.textContent=s.wstate==='ok'?`Application writes: OK (${s.wms} ms per write)`:s.wstate==='stalled'?`WRITES STALLED for ${((now-downSince)/1000).toFixed(1)} s - the leader is waiting for the standby to confirm`:`OUTAGE - writes failing for ${((now-downSince)/1000).toFixed(1)} s`;
+}
+async function tick(){try{render(await (await fetch('/api/state')).json())}catch(e){}setTimeout(tick,700)}
+async function lt(){try{const l=await (await fetch('/api/lease')).json();leaseEv(l);
+ if(l.held){const p=l.remaining/l.ttl*100,f=$('lfill');f.style.width=p+'%';
+  f.style.background=p>50?'#22c55e':p>25?'#f5a623':'#ef4444';
+  $('ltext').textContent=l.remaining+' s left of '+l.ttl+' s'}
+ else{$('lfill').style.width='0%';$('ltext').textContent=l.error?'etcd not reachable':'expired - no leader, election in progress'}
+}catch(e){}setTimeout(lt,1000)}
+lt();
+let prev=null,inc=null,prevLease=null;
+function ev(msg,cls){
+ const t=inc!==null?'+'+((Date.now()-inc)/1000).toFixed(1)+'s':new Date().toTimeString().slice(0,8);
+ const d=document.createElement('div');d.className='ev '+(cls||'');
+ d.innerHTML='<span class="tm">'+t+'</span> '+msg;
+ const f=$('feed');f.prepend(d);while(f.children.length>40)f.lastChild.remove()}
+function feed(s){
+ if(prev){
+  for(const n of ['pg1','pg2']){const a=prev.nodes[n],b=s.nodes[n];
+   if(a.up&&!b.up){if(inc===null)inc=Date.now();ev(n+' stopped responding','bad')}
+   if(!a.up&&b.up)ev(n+' is back, starting up','warn');
+   if(b.role&&b.role!=='promoted'&&b.role!==a.role){
+    if(b.role==='leader')ev(n+' promoted to LEADER (timeline '+(b.tl||'?')+')','good');
+    else ev(n+' joined as '+b.role.replace('_',' '),'good')}}
+  if(prev.route!==s.route)ev(s.route?'HAProxy now sending writes to '+s.route:'HAProxy has no primary to send to',s.route?'good':'bad');
+  if(prev.writes&&!s.writes){if(inc===null)inc=Date.now();ev(s.wstate==='stalled'?'Writes stalled: the leader is waiting for the standby to confirm':'Application writes failing',s.wstate==='stalled'?'warn':'bad')}
+  if(!prev.writes&&s.writes){ev('Writes recovered after about '+(inc!==null?((Date.now()-inc)/1000).toFixed(1):'?')+' s (dashboard estimate)','good');inc=null}
+ }
+ prev=s}
+function leaseEv(l){const h=!!l.held;
+ if(prevLease!==null&&prevLease!==h)ev(h?'New leader lease acquired in etcd':'Leader lease expired in etcd, election can start',h?'good':'warn');
+ prevLease=h}
+let prevMode=null,behind=false,lastLag=null;
+async function rp(){try{const r=await (await fetch('/api/repl')).json(),sb=r.standbys[0];
+ const box=$('rmode'),fill=$('rfill'),txt=$('rtext');
+ if(!sb){box.textContent='-';box.className='';fill.style.width='0%';
+  txt.textContent=r.error?'no leader reachable':'no standby connected';
+  if(r.error){if(lastLag!==null){const k=lastLag/1024,none=lastLag<1024,a=$('atrisk');
+   a.textContent=none?'When the leader died, nothing was waiting to be copied to the standby.':'When the leader died, about '+k.toFixed(1)+' KB had not reached the standby. That is the data at risk (RPO).';
+   a.style.color=none?'#86efac':'#fca5a5';
+   ev('Leader lost with '+(none?'nothing':k.toFixed(1)+' KB')+' not yet on the standby','warn');lastLag=null}}
+  else if(prevMode!==null&&prevMode!=='none')ev('Standby disconnected from the leader','warn');prevMode='none'}
+ else{const mode=sb.sync==='sync'?'SYNC':'ASYNC';box.textContent=mode;box.className=mode==='SYNC'?'sy':'as';
+  if(prevMode&&prevMode!=='none'&&prevMode!==mode)ev('Replication mode is now '+mode,'warn');prevMode=mode;
+  const kb=sb.lag_bytes/1024;lastLag=sb.lag_bytes;fill.style.width=Math.min(100,kb/50*100)+'%';
+  fill.style.background=kb<4?'#22c55e':kb<20?'#f5a623':'#ef4444';
+  txt.textContent=sb.lag_bytes<1024?sb.lag_bytes+' bytes not yet on the standby':kb.toFixed(1)+' KB not yet on the standby';
+  const bh=sb.lag_bytes>4096;
+  if(bh&&!behind)ev('Standby falling behind ('+kb.toFixed(1)+' KB missing)','warn');
+  if(!bh&&behind)ev('Standby caught up','good');behind=bh}
+}catch(e){}setTimeout(rp,1000)}
+rp();
+tick();
+</script></body></html>
