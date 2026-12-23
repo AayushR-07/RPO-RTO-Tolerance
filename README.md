@@ -69,8 +69,8 @@ python dashboard/server.py     # then open http://localhost:8080
 Requirements: Docker with Compose v2, Python 3.9+, and Linux or WSL2.
 
 ```
-git clone https://github.com/YOURNAME/rpo-rto-lab.git
-cd rpo-rto-lab
+git clone https://github.com/AayushR-07/RPO-RTO-Tolerance.git
+cd RPO-RTO-Tolerance
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
