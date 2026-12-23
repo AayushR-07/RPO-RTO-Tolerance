@@ -112,12 +112,70 @@ def repl():
         return {"standbys": [], "error": True}
 
 
+FIELDS = ["timestamp", "label", "killed", "rto_s", "rpo_s", "lost", "ambiguous", "errors"]
+
+
+def read_rows(files):
+    import csv
+    out = []
+    for f in files:
+        if os.path.exists(f):
+            out += [r for r in csv.DictReader(open(f), fieldnames=FIELDS) if r["timestamp"] != "timestamp"]
+    return out
+
+
+def runs():
+    d = "results/runs"
+    return {"rows": read_rows(["results/runs.csv"]),
+            "folders": sorted(os.listdir(d), reverse=True) if os.path.isdir(d) else []}
+
+
+def replay(name):
+    import csv
+    from datetime import datetime
+    name = os.path.basename(name)
+    d = "results/runs/" + name
+    rows = [(float(r["t_start"]), float(r["t_end"]), r["status"]) for r in csv.DictReader(open(d + "/writes.csv"))]
+    tk = json.load(open(d + "/chaos.json"))["t_kill"]
+    t0 = rows[0][0]
+    ok = [r for r in rows if r[2] == "ok"]
+    err = [r for r in rows if r[2] == "error"]
+    fe = min(r[0] for r in err)
+    lo = max(r[1] for r in ok if r[1] <= fe)
+    fo = min(r[1] for r in ok if r[0] >= fe)
+    label, stamp = name[16:], datetime.strptime(name[:15], "%Y%m%d-%H%M%S")
+    best = None
+    for r in read_rows(["results/runs.csv", "results/runs_demo.csv"]):
+        if r["label"] == label:
+            dt = abs((datetime.fromisoformat(r["timestamp"]) - stamp).total_seconds())
+            if best is None or dt < best[0]:
+                best = (dt, r)
+    rpo = float(best[1]["rpo_s"]) if best else 0.0
+    lost = int(best[1]["lost"]) if best else 0
+    bins = {}
+    for st, en, status in rows:
+        b = bins.setdefault(int((st - t0) / 0.5), [0, 0])
+        b[0 if status == "ok" else 1] += 1
+    n = max(bins) + 1
+    return {"bins": [bins.get(i, [0, 0]) for i in range(n)], "binw": 0.5, "kill": tk - t0,
+            "down": [lo - t0, fo - t0], "loss": [tk - t0 - rpo, tk - t0] if lost else None,
+            "rto": fo - lo, "rpo": rpo, "lost": lost, "label": label}
+
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/state":
             body, ctype = json.dumps(state()).encode(), "application/json"
         elif self.path == "/api/repl":
             body, ctype = json.dumps(repl()).encode(), "application/json"
+        elif self.path == "/api/runs":
+            body, ctype = json.dumps(runs()).encode(), "application/json"
+        elif self.path.startswith("/api/replay"):
+            try:
+                body = json.dumps(replay(self.path.split("run=", 1)[1])).encode()
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+            ctype = "application/json"
         elif self.path == "/api/lease":
             body, ctype = json.dumps(lease()).encode(), "application/json"
         else:

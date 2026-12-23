@@ -31,8 +31,27 @@ text{fill:#e8f1f8;font-size:18px}.t1{font-weight:700;font-size:22px}.t2{font-siz
 #rmode.sy{background:#0e7c7b}#rmode.as{background:#b45309}
 #banner.warn{background:#92400e}
 .stall{stroke:#f5a623}
+#nav{margin:0 24px 8px}#nav button{background:#12304a;color:#e8f1f8;border:0;padding:8px 18px;border-radius:18px;font:700 15px inherit;cursor:pointer;margin-right:8px}
+#nav button.on{background:#f5a623;color:#111}
+.rc{margin:10px 0;padding:14px 18px;background:#12304a;border-radius:8px}
+.rc table{border-collapse:collapse;width:100%;margin-top:8px}.rc td,.rc th{padding:7px 10px;text-align:left;border-bottom:1px solid #1d4468}
+.rb{height:20px;border-radius:4px;margin:3px 0 10px}
+#rcv{width:100%;background:#0e2539;border-radius:8px;margin-top:8px}
+.rc select{background:#0e2539;color:#e8f1f8;padding:7px;border-radius:6px;border:1px solid #1d4468;font-size:15px}
+#rplay{background:#2dd4bf;color:#042;border:0;padding:8px 18px;border-radius:8px;font-weight:700;cursor:pointer;margin-left:6px}
 </style></head><body>
-<h1>RPO / RTO Lab - live cluster</h1>
+<h1>RPO / RTO Lab</h1>
+<div id="nav"><button id="b-live" class="on">Live cluster</button><button id="b-res">Results &amp; replay</button></div>
+<div id="res" style="display:none;margin:0 24px">
+<div class="rc"><b>Measured results</b> <span style="color:#94a3b8">(min / median / max over many runs)</span><table id="rtab"></table></div>
+<div class="rc"><b>Median downtime (RTO) and lost writes per setup</b><div id="rbars"></div></div>
+<div class="rc"><b>Replay a recorded run</b> <span style="color:#94a3b8">(5x speed)</span><br>
+<select id="rsel"></select><button id="rplay">Play</button>
+<div id="rcap" style="margin:8px 0;font-weight:700;min-height:24px"></div>
+<canvas id="rcv" width="1000" height="260"></canvas>
+<div style="color:#94a3b8;font-size:14px;margin-top:6px">Green bars: writes accepted. Red bars: writes failing. Light red band: downtime (RTO). Amber band: acknowledged writes that were lost (RPO).</div>
+<div id="rstat" style="margin-top:8px"></div></div>
+</div>
 <div id="banner" class="ok">connecting...</div>
 <svg viewBox="0 0 900 420">
  <path id="l-app" class="line idle" d="M190 210 H270"/>
@@ -125,5 +144,42 @@ async function rp(){try{const r=await (await fetch('/api/repl')).json(),sb=r.sta
   if(!bh&&behind)ev('Standby caught up','good');behind=bh}
 }catch(e){}setTimeout(rp,1000)}
 rp();
+const med=a=>{a=[...a].sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2};
+const COL=['#f5a623','#2dd4bf','#a78bfa','#60a5fa'];
+let RD=null,rtimer=null,resLoaded=false;
+function show(v){const live=['banner','lease','repl','feedbox'].map($).concat([document.querySelector('svg')]);
+ live.forEach(e=>e.style.display=v==='live'?'':'none');$('res').style.display=v==='live'?'none':'';
+ $('b-live').className=v==='live'?'on':'';$('b-res').className=v==='live'?'':'on';
+ if(v!=='live')resInit()}
+$('b-live').onclick=()=>show('live');$('b-res').onclick=()=>show('res');
+async function resInit(){if(resLoaded)return;resLoaded=true;
+ const d=await (await fetch('/api/runs')).json(),g={};
+ d.rows.forEach(r=>(g[r.label]=g[r.label]||[]).push(r));
+ const S=Object.keys(g).map(l=>({l,n:g[l].length,rt:g[l].map(r=>+r.rto_s),rp:g[l].map(r=>+r.rpo_s),lost:med(g[l].map(r=>+r.lost))}));
+ const f=a=>[Math.min(...a),med(a),Math.max(...a)].map(v=>v.toFixed(1)).join(' / ');
+ $('rtab').innerHTML='<tr><th>Setup</th><th>Runs</th><th>RTO s</th><th>RPO s</th><th>Lost writes (median)</th></tr>'+S.map(x=>`<tr><td>${x.l}</td><td>${x.n}</td><td>${f(x.rt)}</td><td>${f(x.rp)}</td><td>${x.lost}</td></tr>`).join('');
+ const mr=Math.max(...S.map(x=>med(x.rt)),1),ml=Math.max(...S.map(x=>x.lost),1);
+ $('rbars').innerHTML=S.map((x,i)=>`<div>${x.l}</div><div class="rb" style="width:${med(x.rt)/mr*100}%;background:${COL[i%4]}"></div><div style="margin-top:-6px;color:#cbd5e1;font-size:14px">RTO ${med(x.rt).toFixed(1)} s</div><div class="rb" style="width:${Math.max(1,x.lost/ml*100)}%;background:#ef4444"></div><div style="margin-top:-6px;color:#cbd5e1;font-size:14px;margin-bottom:12px">${x.lost} writes lost</div>`).join('');
+ $('rsel').innerHTML=d.folders.map(n=>`<option value="${n}">${n.slice(16)}  -  ${n.slice(9,11)}:${n.slice(11,13)}:${n.slice(13,15)}</option>`).join('');
+ $('rsel').onchange=loadReplay;if(d.folders.length)loadReplay()}
+async function loadReplay(){clearInterval(rtimer);RD=await (await fetch('/api/replay?run='+$('rsel').value)).json();
+ if(RD.error){$('rstat').textContent='Could not load this run: '+RD.error;RD=null;return}
+ drawR(1e9);$('rstat').innerHTML=`<b>${RD.label}</b>: downtime ${RD.rto.toFixed(1)} s, data-loss window ${RD.rpo.toFixed(1)} s, ${RD.lost} acknowledged writes lost`}
+function capR(p){if(p<RD.kill)return 'Normal operation: writes succeeding';
+ const base=p<RD.down[1]?'Leader killed: outage, the standby is waiting to take over':'Recovered: writes succeed on the new leader';
+ return base+(RD.loss?'  |  '+RD.lost+' acknowledged writes never reached the new leader':'')}
+function drawR(p){if(!RD)return;const x=$('rcv').getContext('2d'),W=1000,H=260,T=RD.bins.length*RD.binw,sx=t=>t/T*W;
+ x.clearRect(0,0,W,H);
+ if(p>=RD.down[1]){x.fillStyle='rgba(239,68,68,.28)';x.fillRect(sx(RD.down[0]),0,sx(RD.down[1])-sx(RD.down[0]),H-20)}
+ if(RD.loss&&p>=RD.kill){x.fillStyle='rgba(245,166,35,.6)';x.fillRect(sx(RD.loss[0]),0,sx(RD.loss[1])-sx(RD.loss[0]),H-20)}
+ x.font='bold 14px sans-serif';if(RD.loss&&p>=RD.kill){x.fillStyle='#fcd34d';x.fillText('Data lost (RPO)',sx(RD.loss[0])+4,40)}if(p>=RD.down[1]){x.fillStyle='#fca5a5';x.fillText('Downtime (RTO)',sx(RD.kill)+6,40)}
+ const mx=Math.max(...RD.bins.map(b=>b[0]+b[1]),1);
+ RD.bins.forEach((b,i)=>{if(i*RD.binw>p)return;const bx=sx(i*RD.binw),bw=Math.max(1,sx(RD.binw)-1),h1=b[0]/mx*(H-100),h2=b[1]/mx*(H-100);
+  x.fillStyle='#22c55e';x.fillRect(bx,H-20-h1,bw,h1);x.fillStyle='#ef4444';x.fillRect(bx,H-20-h1-h2,bw,h2)});
+ if(p>=RD.kill){x.strokeStyle='#fff';x.setLineDash([5,4]);x.beginPath();x.moveTo(sx(RD.kill),0);x.lineTo(sx(RD.kill),H-20);x.stroke();x.setLineDash([]);x.fillStyle='#fff';x.font='14px sans-serif';x.fillText('leader killed',sx(RD.kill)+6,16)}
+ x.fillStyle='#94a3b8';x.font='13px sans-serif';for(let t=0;t<=T;t+=10)x.fillText(t+'s',sx(t)+2,H-4);
+ $('rcap').textContent=p>=T?'':capR(p)}
+$('rplay').onclick=()=>{if(!RD)return;clearInterval(rtimer);let p=0;const T=RD.bins.length*RD.binw;
+ rtimer=setInterval(()=>{p+=0.25;drawR(p);if(p>T){clearInterval(rtimer);$('rcap').textContent='Replay finished'}},50)};
 tick();
 </script></body></html>
