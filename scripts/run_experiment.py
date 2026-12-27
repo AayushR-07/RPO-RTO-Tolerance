@@ -17,6 +17,22 @@ from analyze import analyze
 NODES = {"pg1": 8008, "pg2": 8009, "pg3": 8010}  # container -> Patroni REST port on the host
 DEVNULL = subprocess.DEVNULL
 
+import atexit
+
+writer, cut = None, {}
+
+
+def cleanup():
+    """Always leave the cluster usable, even if the run fails."""
+    if writer is not None and writer.poll() is None:
+        writer.kill()
+    for name, net in cut.items():
+        subprocess.run(["docker", "network", "connect", "--alias", name, net, name],
+                       stdout=DEVNULL, stderr=DEVNULL)
+
+
+atexit.register(cleanup)
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--label", default="baseline", help="name of this configuration")
 parser.add_argument("--lag", type=int, default=0,

@@ -2,22 +2,30 @@
 import json
 import subprocess
 import time
+import urllib.error
 import urllib.request
 
 NODES = {"pg1": 8008, "pg2": 8009, "pg3": 8010}  # container -> Patroni REST port on the host
 
 
-def is_leader(port):
+def status(port):
     try:
-        url = f"http://localhost:{port}/primary"
-        return urllib.request.urlopen(url, timeout=2).status == 200
-    except Exception:  # 503 (replica) or node down
-        return False
+        return urllib.request.urlopen(f"http://localhost:{port}/primary", timeout=5).status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception as e:
+        return type(e).__name__
 
 
-leader = next((n for n, p in NODES.items() if is_leader(p)), None)
+leader, seen = None, {}
+for _ in range(15):
+    seen = {n: status(p) for n, p in NODES.items()}
+    leader = next((n for n, s in seen.items() if s == 200), None)
+    if leader:
+        break
+    time.sleep(1)
 if leader is None:
-    raise SystemExit("No leader found")
+    raise SystemExit(f"No leader found. /primary answers: {seen}")
 
 print(f"Current leader: {leader}")
 t_kill = time.time()
