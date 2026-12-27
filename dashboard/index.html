@@ -53,18 +53,20 @@ text{fill:#e8f1f8;font-size:18px}.t1{font-weight:700;font-size:22px}.t2{font-siz
 <div id="rstat" style="margin-top:8px"></div></div>
 </div>
 <div id="banner" class="ok">connecting...</div>
-<svg viewBox="0 0 900 420">
- <path id="l-app" class="line idle" d="M190 210 H270"/>
- <path id="l-hap-pg1" class="line idle" d="M440 210 L540 85"/>
- <path id="l-hap-pg2" class="line idle" d="M440 210 L540 335"/>
- <path id="l-rep" class="line idle" d="M625 130 V290"/>
- <path class="line idle" d="M710 85 L780 165"/><path class="line idle" d="M710 335 L780 255"/>
- <g class="box"><rect x="20" y="165" width="170" height="90"/><text class="t1" x="40" y="205">Application</text><text class="t2" x="40" y="232" id="app-sub">writer.py</text></g>
- <g class="box"><rect x="270" y="165" width="170" height="90"/><text class="t1" x="290" y="205">HAProxy</text><text class="t2" x="290" y="232" id="hap-sub">-</text></g>
- <g class="box"><rect x="730" y="165" width="150" height="90"/><text class="t1" x="750" y="205">etcd</text><text class="t2" x="750" y="232">leader record</text></g>
- <g id="pg1" class="node down"><rect x="540" y="40" width="170" height="90"/><text class="t1" x="560" y="72">pg1</text><text x="560" y="97" id="pg1-role">DOWN</text><text class="t2" x="560" y="118" id="pg1-sub"></text></g>
- <g id="pg2" class="node down"><rect x="540" y="290" width="170" height="90"/><text class="t1" x="560" y="322">pg2</text><text x="560" y="347" id="pg2-role">DOWN</text><text class="t2" x="560" y="368" id="pg2-sub"></text></g>
- <text class="t2" x="640" y="215">replication</text>
+<svg viewBox="0 0 900 430">
+ <path id="l-app" class="line idle" d="M190 215 H270"/>
+ <path id="l-hap-pg1" class="line idle" d="M440 215 L540 55"/>
+ <path id="l-hap-pg2" class="line idle" d="M440 215 L540 215"/>
+ <path id="l-hap-pg3" class="line idle" d="M440 215 L540 375"/>
+ <path id="l-rep" class="line idle" d="M625 100 V330"/>
+ <path class="line idle" d="M710 55 L780 170"/><path class="line idle" d="M710 215 H730"/><path class="line idle" d="M710 375 L780 260"/>
+ <g class="box"><rect x="20" y="170" width="170" height="90"/><text class="t1" x="40" y="210">Application</text><text class="t2" x="40" y="237" id="app-sub">writer.py</text></g>
+ <g class="box"><rect x="270" y="170" width="170" height="90"/><text class="t1" x="290" y="210">HAProxy</text><text class="t2" x="290" y="237" id="hap-sub">-</text></g>
+ <g class="box"><rect x="730" y="170" width="150" height="90"/><text class="t1" x="750" y="210">etcd</text><text class="t2" x="750" y="237">leader record</text></g>
+ <g id="pg1" class="node down"><rect x="540" y="10" width="170" height="90"/><text class="t1" x="560" y="42">pg1</text><text x="560" y="67" id="pg1-role">DOWN</text><text class="t2" x="560" y="88" id="pg1-sub"></text></g>
+ <g id="pg2" class="node down"><rect x="540" y="170" width="170" height="90"/><text class="t1" x="560" y="202">pg2</text><text x="560" y="227" id="pg2-role">DOWN</text><text class="t2" x="560" y="248" id="pg2-sub"></text></g>
+ <g id="pg3" class="node down"><rect x="540" y="330" width="170" height="90"/><text class="t1" x="560" y="362">pg3</text><text x="560" y="387" id="pg3-role">DOWN</text><text class="t2" x="560" y="408" id="pg3-sub"></text></g>
+ <text class="t2" x="640" y="140">replication</text>
 </svg>
 <div id="lease"><b>Leader lease in etcd:</b> <span id="ltext">...</span>
 <div id="lbar"><div id="lfill"></div></div>
@@ -77,14 +79,14 @@ text{fill:#e8f1f8;font-size:18px}.t1{font-weight:700;font-size:22px}.t2{font-siz
 <script>
 const $=id=>document.getElementById(id);let downSince=null;
 function render(s){feed(s);
- for(const n of ['pg1','pg2']){const d=s.nodes[n];let c='down',t='DOWN';
+ for(const n of ['pg1','pg2','pg3']){const d=s.nodes[n];let c='down',t='DOWN';
   if(d.up){if(!d.role){c='starting';t='STARTING'}
    else if(d.role==='leader'){c='leader';t='LEADER'}
    else{c=d.state==='streaming'?'replica':'starting';t=d.role.replace('_',' ').toUpperCase()}}
   $(n).setAttribute('class','node '+c);$(n+'-role').textContent=t;
   $(n+'-sub').textContent=d.up?`${d.state||'-'} | timeline ${d.tl||'-'}`:'not responding';
   $('l-hap-'+n).setAttribute('class','line '+(s.route===n?'flow':'idle'));}
- const both=['pg1','pg2'].every(n=>s.nodes[n].up&&s.nodes[n].role);
+ const both=['pg1','pg2','pg3'].filter(n=>s.nodes[n].up&&s.nodes[n].role).length>=2;
  $('l-rep').setAttribute('class','line '+(both?'rep':'idle'));
  $('hap-sub').textContent=s.route?'sending to '+s.route:'no primary';
  $('l-app').setAttribute('class','line '+(s.wstate==='ok'?'flow':s.wstate==='stalled'?'stall':'cut'));
@@ -110,7 +112,7 @@ function ev(msg,cls){
  const f=$('feed');f.prepend(d);while(f.children.length>40)f.lastChild.remove()}
 function feed(s){
  if(prev){
-  for(const n of ['pg1','pg2']){const a=prev.nodes[n],b=s.nodes[n];
+  for(const n of ['pg1','pg2','pg3']){const a=prev.nodes[n],b=s.nodes[n];
    if(a.up&&!b.up){if(inc===null)inc=Date.now();ev(n+' stopped responding','bad')}
    if(!a.up&&b.up)ev(n+' is back, starting up','warn');
    if(b.role&&b.role!=='promoted'&&b.role!==a.role){
@@ -125,7 +127,7 @@ function leaseEv(l){const h=!!l.held;
  if(prevLease!==null&&prevLease!==h)ev(h?'New leader lease acquired in etcd':'Leader lease expired in etcd, election can start',h?'good':'warn');
  prevLease=h}
 let prevMode=null,behind=false,lastLag=null;
-async function rp(){try{const r=await (await fetch('/api/repl')).json(),sb=r.standbys[0];
+async function rp(){try{const r=await (await fetch('/api/repl')).json(),sbs=r.standbys,sb=sbs.length?{sync:sbs.some(x=>x.sync==='sync')?'sync':'async',lag_bytes:Math.max(...sbs.map(x=>x.lag_bytes))}:null;
  const box=$('rmode'),fill=$('rfill'),txt=$('rtext');
  if(!sb){box.textContent='-';box.className='';fill.style.width='0%';
   txt.textContent=r.error?'no leader reachable':'no standby connected';

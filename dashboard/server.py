@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import psycopg2
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-PORTS = {"pg1": 8008, "pg2": 8009}  # Patroni REST ports on the host
+PORTS = {"pg1": 8008, "pg2": 8009, "pg3": 8010}  # Patroni REST ports on the host
 
 
 def get(url):
