@@ -4,7 +4,7 @@ import subprocess
 import time
 import urllib.request
 
-NODES = {"pg1": 8008, "pg2": 8009}  # container -> Patroni REST port on the host
+NODES = {"pg1": 8008, "pg2": 8009, "pg3": 8010}  # container -> Patroni REST port on the host
 
 
 def is_leader(port):

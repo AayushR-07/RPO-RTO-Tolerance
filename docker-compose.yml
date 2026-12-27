@@ -35,12 +35,25 @@ services:
     ports:
       - "8009:8008"
 
+  pg3:
+    build: .
+    container_name: pg3
+    hostname: pg3
+    depends_on:
+      - etcd
+    volumes:
+      - ./config/patroni3.yml:/config/patroni.yml:ro
+      - pg3-data:/home/postgres/pgdata
+    ports:
+      - "8010:8008"
+
   haproxy:
     image: haproxy:2.9
     container_name: haproxy
     depends_on:
       - pg1
       - pg2
+      - pg3
     volumes:
       - ./config/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     ports:
@@ -50,3 +63,4 @@ services:
 volumes:
   pg1-data:
   pg2-data:
+  pg3-data:
